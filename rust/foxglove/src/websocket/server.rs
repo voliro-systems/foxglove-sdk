@@ -695,6 +695,7 @@ impl Server {
         let handshake::Handshake {
             stream: mut ws_stream,
             advertisement_token: offered_token,
+            json_compression,
         } = handshake;
 
         let server_info = self.server_info();
@@ -729,6 +730,9 @@ impl Server {
         );
         if catalogue_is_current {
             client.suppress_initial_advertisement();
+        }
+        if json_compression {
+            client.enable_json_compression();
         }
         if offered_token.is_some() {
             // The parameter was presented (even empty, as on a first connect

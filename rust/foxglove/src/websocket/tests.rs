@@ -508,6 +508,69 @@ async fn test_advertisement_token_suppresses_catalogue_but_keeps_subscriptions()
 
 #[traced_test]
 #[tokio::test]
+async fn test_json_compression_is_opt_in_and_only_for_large_messages() {
+    use std::io::Read;
+
+    let ctx = Context::new();
+    let server = create_server(&ctx, ServerOptions::default());
+    // A schema large enough to push the advertisement over the compression
+    // threshold, as real catalogues are.
+    static SCHEMA_DATA: [u8; 16 * 1024] = [b'x'; 16 * 1024];
+    let _ch = ChannelBuilder::new("/big")
+        .message_encoding("message_encoding")
+        .schema(Schema::new(
+            "schema_name",
+            "schema_encoding",
+            &SCHEMA_DATA[..],
+        ))
+        .context(&ctx)
+        .build_raw()
+        .expect("Failed to create channel");
+    let addr = server
+        .start("127.0.0.1", 0)
+        .await
+        .expect("Failed to start server");
+
+    // A client that does not ask gets the catalogue as plain JSON text.
+    let mut plain = WebSocketClient::connect(format!("{addr}"))
+        .await
+        .expect("Failed to connect");
+    expect_recv!(plain, ServerMessage::ServerInfo);
+    let Message::Text(plain_advertise) = plain.recv_msg().await.expect("Failed to recv") else {
+        panic!("expected a text advertisement");
+    };
+
+    // A client that asks gets the small server info untouched and the large
+    // advertisement as a compressed binary frame carrying the same JSON.
+    let mut compressed = WebSocketClient::connect_with_query(
+        format!("{addr}"),
+        "advertisement_token&json_compression=zlib",
+    )
+    .await
+    .expect("Failed to connect");
+    expect_recv!(compressed, ServerMessage::ServerInfo);
+    let Message::Binary(frame) = compressed.recv_msg().await.expect("Failed to recv") else {
+        panic!("expected a compressed advertisement");
+    };
+    assert_eq!(frame[0], 0xF0);
+    assert!(frame.len() < plain_advertise.len() / 4);
+    let mut inflated = String::new();
+    flate2::read::ZlibDecoder::new(&frame[1..])
+        .read_to_string(&mut inflated)
+        .expect("payload is a zlib stream");
+    assert_eq!(inflated, plain_advertise.as_str());
+
+    // The small token push that follows stays plain text.
+    let Message::Text(token_push) = compressed.recv_msg().await.expect("Failed to recv") else {
+        panic!("expected a text token push");
+    };
+    assert!(token_push.as_str().contains("advertisementToken"));
+
+    let _ = server.stop();
+}
+
+#[traced_test]
+#[tokio::test]
 async fn test_log_only_to_subscribers() {
     let recording_listener = Arc::new(RecordingServerListener::new());
 

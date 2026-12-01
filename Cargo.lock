@@ -967,6 +967,7 @@ dependencies = [
  "cdr",
  "chrono",
  "delegate",
+ "flate2",
  "flume",
  "foxglove_derive 0.17.2",
  "futures",

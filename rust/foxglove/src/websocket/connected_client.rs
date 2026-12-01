@@ -85,6 +85,9 @@ pub(super) struct ConnectedClient {
     /// fresh token after every catalogue mutation, so the token it offers on
     /// its next connection matches the catalogue it accumulated incrementally.
     advertisement_token_push: AtomicBool,
+    /// Set when the client asked at handshake for large JSON messages to be
+    /// sent compressed (see `json_compression`).
+    json_compression: AtomicBool,
 }
 
 impl std::fmt::Debug for ConnectedClient {
@@ -213,7 +216,17 @@ impl ConnectedClient {
             shutdown_tx: parking_lot::Mutex::new(Some(shutdown_tx)),
             suppress_initial_advertisement: AtomicBool::new(false),
             advertisement_token_push: AtomicBool::new(false),
+            json_compression: AtomicBool::new(false),
         })
+    }
+
+    /// Opts this client into compressed JSON; it asked for it at handshake.
+    pub fn enable_json_compression(&self) {
+        self.json_compression.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn is_json_compression_enabled(&self) -> bool {
+        self.json_compression.load(Ordering::SeqCst)
     }
 
     /// Marks this client as already holding the current advertisement

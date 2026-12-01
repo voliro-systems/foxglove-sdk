@@ -4,6 +4,7 @@ use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
+use crate::websocket::json_compression::{compress_large_json, is_large_json};
 use crate::websocket::streams::ServerStream;
 use crate::websocket::Status;
 
@@ -62,6 +63,19 @@ impl Poller {
                 msg = self.control_plane_rx.recv_async() => msg,
                 msg = self.data_plane_rx.recv_async() => msg,
             } {
+                // Compressed here rather than where the message is queued:
+                // catalogue messages are queued under the context lock, and
+                // deflating megabytes there would stall every logger. Off the
+                // async workers, too: a catalogue takes on the order of
+                // 100 ms. Awaited in place, so the send order is unchanged.
+                let msg = if client.is_json_compression_enabled() && is_large_json(&msg) {
+                    let plain = msg.clone();
+                    tokio::task::spawn_blocking(move || compress_large_json(msg))
+                        .await
+                        .unwrap_or(plain)
+                } else {
+                    msg
+                };
                 if let Err(err) = ws_tx.send(msg).await {
                     tracing::error!("Error sending message to client {addr}: {err}");
                 }
